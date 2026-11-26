@@ -1,0 +1,118 @@
+#!/usr/bin/python3 -I
+"""Switch a walk or sit/stand slot on an unloaded Duck Base, preserving its original configuration."""
+import fcntl
+import hashlib
+import os
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+sys.path.insert(0, '/opt/duck-base')
+from control import Robot
+
+ROOT = Path('/opt/duck-base')
+DROP = Path('/etc/systemd/system/duck-home.service.d/zz-walk-profile.conf')
+MODELS = {'v260': ROOT/'v260/models/1cbf8730eadd75a5704332c9f3c10f60/policy.onnx',
+          's54': ROOT/'models/velstand-s54/policy.onnx',
+          's54-roll': ROOT/'models/velstand-s54-roll/policy.onnx',
+          'sit-v260': ROOT/'v260/models/1c94934c6421ec72ed48079cea749668/policy.onnx',
+          's111': ROOT/'models/sitstand-r3-s111/policy.onnx'}
+DIGEST = {'v260': '1cbf8730eadd75a5704332c9f3c10f60bfa9412135b907831c9dbd731ce1795f',
+          's54': 'bcf763e49e46bfe35fffcde1d09ad0e5228d46cc87a4b5f40627f8bc566058be',
+          'sit-v260': '1c94934c6421ec72ed48079cea74966868a7a59f7d732e0207d0f7bdaeed3c50',
+          's111': 'a1ad95cc3a141f71eb630151377a4f4ba8237124e310e6633eefb120c31bf10b'}
+robot = Robot('/run/duck-home/robot.sock')
+DIGEST['s54-roll'] = DIGEST['s54']
+
+
+def systemctl(*args):
+    subprocess.run(['/usr/bin/systemctl', *args], check=True, timeout=45)
+
+
+def unloaded():
+    bus = robot.rpc('robot.busStatus')
+    return (bus.get('all_joints_fresh') and bus.get('fresh_sample') and not bus.get('torque_off_pending')
+            and bus.get('native', {}).get('torque_state_confirmed') is False
+            and bus.get('policy_enabled') is False and bus.get('homed') is False)
+
+
+def active():
+    slots = {s['slot']: s.get('path') for s in robot.rpc('robot.policies')['slots'] if not s.get('error')}
+    known = {str(p): name for name,p in MODELS.items()}
+    return (known.get(slots.get('walk')), known.get(slots.get('sitstand')))
+
+
+def config_for(pair):
+    walk, sit = pair
+    if walk not in ('v260', 's54', 's54-roll') or sit not in ('sit-v260', 's111'):
+        raise ValueError('当前模型未识别')
+    original = (ROOT/'remote.toml').read_text()
+    config = original
+    for slot, base, name in [('walk','v260',walk), ('sitstand','sit-v260',sit)]:
+        if tomllib.loads(original)['policy'][slot] != str(MODELS[base]) or original.count(str(MODELS[base])) != 1:
+            raise ValueError(f'{slot} 来源配置已变化')
+        if hashlib.sha256(MODELS[name].read_bytes()).hexdigest() != DIGEST[name]:
+            raise ValueError(f'{name} 模型文件校验失败')
+        config = config.replace(str(MODELS[base]), str(MODELS[name]))
+    if config == original:
+        return ROOT/'remote.toml'
+    path = ROOT/f'remote-{walk}-{sit}.toml'
+    pending = path.with_suffix('.new')
+    pending.write_text(config)
+    pending.replace(path)
+    return path
+
+
+def activate(pair):
+    config = config_for(pair)
+    if config == ROOT/'remote.toml':
+        DROP.unlink(missing_ok=True)
+    else:
+        tmp = DROP.with_suffix('.new')
+        tmp.write_text('[Service]\nExecStart=\nExecStart=/opt/duck-base/robotd --params '
+                       f'{config} --socket /run/duck-home/robot.sock\n')
+        tmp.replace(DROP)
+    systemctl('daemon-reload')
+    systemctl('restart', 'duck-home')
+    for _ in range(60):
+        try:
+            if active() == pair and unloaded() and robot.rpc('robot.health')['healthy']:
+                return
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(.2)
+    raise RuntimeError(f'{pair} 启动或卸力读回未通过')
+
+
+def switch(target):
+    prior = active()
+    if None in prior or not unloaded():
+        raise ValueError('请先托住鸭子，在鸭控台卸力，等待卸力确认后再切换')
+    desired = (target, prior[1]) if target in ('v260', 's54', 's54-roll') else (prior[0], target)
+    if desired != prior:
+        systemctl('stop', 'duck-base')
+        try:
+            if not unloaded():
+                raise ValueError('舵机状态已变化，请先卸力')
+            try:
+                activate(desired)
+            except Exception:
+                activate(prior)
+                raise
+        finally:
+            systemctl('start', 'duck-base')
+    walk, sit = active()
+    print(f'已确认步态 {walk}，坐站 {sit}，舵机已卸力。')
+
+
+if __name__ == '__main__':
+    if os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in MODELS:
+        sys.exit('Usage: sudo duck-walk-profile v260|s54|s54-roll|sit-v260|s111')
+    try:
+        with open('/run/duck-walk-profile.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            switch(sys.argv[1])
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))

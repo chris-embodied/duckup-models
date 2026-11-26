@@ -1,0 +1,28 @@
+{
+  "s54": {
+    "task": "Mjlab-VelStand-Rough-Backlash-MicroDuck",
+    "iteration": 400,
+    "actor": 61,
+    "critic": 76,
+    "actions": 14,
+    "checkpoint_sha256": "2f9e2680c3475ce49e297c5ca9abaeb3b86e474c3728476aa0b3a5e6fe79ba2e",
+    "onnx_sha256": "bcf763e49e46bfe35fffcde1d09ad0e5228d46cc87a4b5f40627f8bc566058be",
+    "config_sha256": {
+      "env.yaml": "27b6581eb341aaa1285c655db35ea7634b09a27c852dd4f42eb18e2dd2f12042",
+      "agent.yaml": "3f2b9111db8ba0179a5b649316bba3b142cbdbc515368f2aeabb2239de3a855e"
+    }
+  },
+  "s111": {
+    "task": "Mjlab-SitStand-Flat-MicroDuck",
+    "iteration": 399,
+    "actor": 61,
+    "critic": 74,
+    "actions": 14,
+    "checkpoint_sha256": "3dcd1aa00daa1435969e1f2c1c7496942fbf404a2490a119f35112ebfa895e0e",
+    "onnx_sha256": "a1ad95cc3a141f71eb630151377a4f4ba8237124e310e6633eefb120c31bf10b",
+    "config_sha256": {
+      "env.yaml": "b36dc22f59d535a6c918955c241acfb79ed472331b7df1e89ed326438168a9a2",
+      "agent.yaml": "1414ab8847ea232449c965a5ee1157b3b375dea5dab02e8767cfd332b48ee5c2"
+    }
+  }
+}
